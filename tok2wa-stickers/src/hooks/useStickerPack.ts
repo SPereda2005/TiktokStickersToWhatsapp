@@ -6,6 +6,7 @@ import {
   StickerItem,
   StickerPackMetadata,
   ProcessingOptions,
+  ExtractedTikTokSticker,
 } from "@/types/sticker";
 import { validateInputFile } from "@/lib/utils/fileValidation";
 import { convertImageToStickerWebp } from "@/lib/processing/imageToWebp";
@@ -22,7 +23,15 @@ export interface UseStickerPackReturn {
   remainingSlots: number;
   canExportWastickers: boolean;
   canExportZip: boolean;
+  staticReadyStickers: StickerItem[];
+  animatedReadyStickers: StickerItem[];
+  staticReadyCount: number;
+  animatedReadyCount: number;
+  hasMixedTypes: boolean;
+  canExportStaticWastickers: boolean;
+  canExportAnimatedWastickers: boolean;
   addFiles: (inputFiles: File[] | FileList, options?: ProcessingOptions) => Promise<void>;
+  addExtractedStickers: (items: ExtractedTikTokSticker[]) => Promise<void>;
   reprocessSticker: (
     id: string,
     params?: { sourceBlob?: Blob; options?: ProcessingOptions; backgroundRemoved?: boolean }
@@ -88,6 +97,69 @@ export function useStickerPack(): UseStickerPackReturn {
   const updateMetadata = useCallback(
     (patch: Partial<Pick<StickerPackMetadata, "name" | "publisher">>) => {
       setMetadata((prev) => ({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  // Helper para conversión vía API en servidor (/api/convert) con soporte para animación real
+  const convertViaServerApi = useCallback(
+    async (payload: {
+      file?: File;
+      dataUrl?: string;
+      paddingPercent?: number;
+    }): Promise<{
+      blob: Blob;
+      isAnimated: boolean;
+      width: number;
+      height: number;
+      sizeBytes: number;
+    }> => {
+      let response: Response;
+
+      if (payload.file) {
+        const formData = new FormData();
+        formData.append("file", payload.file);
+        if (typeof payload.paddingPercent === "number") {
+          formData.append("paddingPercent", String(payload.paddingPercent));
+        }
+        response = await fetch("/api/convert", {
+          method: "POST",
+          body: formData,
+        });
+      } else if (payload.dataUrl) {
+        response = await fetch("/api/convert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            dataUrl: payload.dataUrl,
+            paddingPercent: payload.paddingPercent,
+          }),
+        });
+      } else {
+        throw new Error("Se requiere un archivo o un dataUrl para convertir.");
+      }
+
+      if (!response.ok) {
+        let errorMsg = "No se pudo convertir el sticker en el servidor.";
+        try {
+          const errJson = await response.json();
+          if (errJson.error) errorMsg = errJson.error;
+        } catch {}
+        throw new Error(errorMsg);
+      }
+
+      const blob = await response.blob();
+      const isAnimated = response.headers.get("X-Sticker-Animated") === "true";
+      const width = Number(response.headers.get("X-Sticker-Width")) || 512;
+      const height = Number(response.headers.get("X-Sticker-Height")) || 512;
+
+      return {
+        blob,
+        isAnimated,
+        width,
+        height,
+        sizeBytes: blob.size,
+      };
     },
     []
   );
@@ -226,17 +298,47 @@ export function useStickerPack(): UseStickerPackReturn {
               let height: number = WHATSAPP_LIMITS.STICKER_SIZE_PX;
               let isAnimated = false;
 
-              if (kind === "image") {
+              const isPotentiallyAnimated =
+                kind === "video" ||
+                file.type === "image/gif" ||
+                file.type === "image/webp";
+
+              if (isPotentiallyAnimated) {
+                try {
+                  const serverResult = await convertViaServerApi({
+                    file,
+                    paddingPercent: options?.paddingPercent ?? 4,
+                  });
+                  resultBlob = serverResult.blob;
+                  width = serverResult.width;
+                  height = serverResult.height;
+                  isAnimated = serverResult.isAnimated;
+                } catch {
+                  // Fallback a procesador cliente
+                  if (kind === "video") {
+                    const vidFallback = await convertVideoToStickerWebp(file, options);
+                    resultBlob = vidFallback.blob;
+                    width = vidFallback.width;
+                    height = vidFallback.height;
+                    isAnimated = false;
+                  } else {
+                    const imgFallback = await convertImageToStickerWebp(file, options);
+                    resultBlob = imgFallback.blob;
+                    width = imgFallback.width;
+                    height = imgFallback.height;
+                    isAnimated = false;
+                  }
+                  setNotice(
+                    `El archivo "${file.name}" se convirtió como sticker estático (fallback local).`
+                  );
+                }
+              } else {
+                // Imagen estática simple en cliente
                 const imgResult = await convertImageToStickerWebp(file, options);
                 resultBlob = imgResult.blob;
                 width = imgResult.width;
                 height = imgResult.height;
-              } else {
-                const vidResult = await convertVideoToStickerWebp(file, options);
-                resultBlob = vidResult.blob;
-                width = vidResult.width;
-                height = vidResult.height;
-                isAnimated = vidResult.isAnimated;
+                isAnimated = false;
               }
 
               const processedUrl = createTrackedUrl(resultBlob);
@@ -271,9 +373,7 @@ export function useStickerPack(): UseStickerPackReturn {
                       trayIconUrl: trayUrl,
                     };
                   });
-                } catch {
-                  // Si falla la generación automática de tray, continúa sin romper el flujo
-                }
+                } catch {}
               }
             } catch (err) {
               const errorMessage =
@@ -294,7 +394,130 @@ export function useStickerPack(): UseStickerPackReturn {
         );
       }
     },
-    [createTrackedUrl, setNotice]
+    [convertViaServerApi, createTrackedUrl, setNotice]
+  );
+
+  // Nueva acción: agregar stickers extraídos de TikTok
+  const addExtractedStickers = useCallback(
+    async (items: ExtractedTikTokSticker[]): Promise<void> => {
+      if (items.length === 0) return;
+
+      const currentCount = stickersRef.current.length;
+      const availableSlots = WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK - currentCount;
+
+      if (availableSlots <= 0) {
+        setNotice(
+          `El paquete ya alcanzó el límite máximo de ${WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK} stickers.`
+        );
+        return;
+      }
+
+      let itemsToConsider = items;
+      if (items.length > availableSlots) {
+        setNotice(
+          `Solo se agregaron ${availableSlots} sticker(s) para no exceder el máximo de ${WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK}.`
+        );
+        itemsToConsider = items.slice(0, availableSlots);
+      }
+
+      // Convertir dataUrls a Files iniciales para el estado
+      const preparedEntries: {
+        item: ExtractedTikTokSticker;
+        file: File;
+        id: string;
+      }[] = [];
+
+      for (const item of itemsToConsider) {
+        try {
+          const res = await fetch(item.previewDataUrl);
+          const blob = await res.blob();
+          const cleanName = `tiktok_${item.authorHandle || "sticker"}_${item.id.slice(-6)}.webp`;
+          const file = new File([blob], cleanName, { type: item.mimeType || "image/webp" });
+          const id = `stk_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+          preparedEntries.push({ item, file, id });
+        } catch {
+          // Si falla la decodificación de alguno, ignorar
+        }
+      }
+
+      if (preparedEntries.length === 0) return;
+
+      const initialItems: StickerItem[] = preparedEntries.map(({ item, file, id }) => ({
+        id,
+        originalName: file.name,
+        originalFile: file,
+        originalUrl: createTrackedUrl(file),
+        processedBlob: null,
+        processedUrl: null,
+        sizeBytes: file.size,
+        width: item.width || 512,
+        height: item.height || 512,
+        isAnimated: item.isAnimated,
+        backgroundRemoved: false,
+        status: "processing",
+        createdAt: Date.now(),
+      }));
+
+      setStickers((prev) => [...prev, ...initialItems]);
+
+      // Procesar vía /api/convert de 2 en 2
+      const CONCURRENCY = 2;
+      for (let i = 0; i < preparedEntries.length; i += CONCURRENCY) {
+        const chunk = preparedEntries.slice(i, i + CONCURRENCY);
+
+        await Promise.all(
+          chunk.map(async ({ item, id }) => {
+            try {
+              const serverResult = await convertViaServerApi({
+                dataUrl: item.previewDataUrl,
+                paddingPercent: 4,
+              });
+
+              const processedUrl = createTrackedUrl(serverResult.blob);
+
+              setStickers((prev) =>
+                prev.map((s) =>
+                  s.id === id
+                    ? {
+                        ...s,
+                        processedBlob: serverResult.blob,
+                        processedUrl,
+                        sizeBytes: serverResult.sizeBytes,
+                        width: serverResult.width,
+                        height: serverResult.height,
+                        isAnimated: serverResult.isAnimated,
+                        status: "ready",
+                      }
+                    : s
+                )
+              );
+
+              if (!metadataRef.current.trayIconBlob) {
+                try {
+                  const trayResult = await generateTrayIcon(serverResult.blob);
+                  const trayUrl = createTrackedUrl(trayResult.blob);
+                  setMetadata((prev) => {
+                    if (prev.trayIconBlob) return prev;
+                    return {
+                      ...prev,
+                      trayIconBlob: trayResult.blob,
+                      trayIconUrl: trayUrl,
+                    };
+                  });
+                } catch {}
+              }
+            } catch (err) {
+              const errorMessage =
+                err instanceof Error ? err.message : "Error al procesar el sticker de TikTok.";
+              setStickers((prev) =>
+                prev.map((s) => (s.id === id ? { ...s, status: "error", errorMessage } : s))
+              );
+            }
+          })
+        );
+      }
+    },
+    [convertViaServerApi, createTrackedUrl, setNotice]
   );
 
   const reprocessSticker = useCallback(
@@ -364,10 +587,34 @@ export function useStickerPack(): UseStickerPackReturn {
   );
   const remainingSlots = Math.max(0, WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK - stickers.length);
 
-  const canExportWastickers =
-    readyCount >= WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK &&
-    readyCount <= WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK &&
+  // Valores derivados para separación de estáticos vs animados
+  const staticReadyStickers = useMemo(
+    () => readyStickers.filter((s) => !s.isAnimated),
+    [readyStickers]
+  );
+  const animatedReadyStickers = useMemo(
+    () => readyStickers.filter((s) => s.isAnimated),
+    [readyStickers]
+  );
+  const staticReadyCount = staticReadyStickers.length;
+  const animatedReadyCount = animatedReadyStickers.length;
+  const hasMixedTypes = staticReadyCount > 0 && animatedReadyCount > 0;
+
+  const canExportStaticWastickers =
+    staticReadyCount >= WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK &&
+    staticReadyCount <= WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK &&
     processingCount === 0;
+
+  const canExportAnimatedWastickers =
+    animatedReadyCount >= WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK &&
+    animatedReadyCount <= WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK &&
+    processingCount === 0;
+
+  const canExportWastickers = hasMixedTypes
+    ? canExportStaticWastickers || canExportAnimatedWastickers
+    : readyCount >= WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK &&
+      readyCount <= WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK &&
+      processingCount === 0;
 
   const canExportZip = readyCount >= 1 && processingCount === 0;
 
@@ -381,7 +628,15 @@ export function useStickerPack(): UseStickerPackReturn {
     remainingSlots,
     canExportWastickers,
     canExportZip,
+    staticReadyStickers,
+    animatedReadyStickers,
+    staticReadyCount,
+    animatedReadyCount,
+    hasMixedTypes,
+    canExportStaticWastickers,
+    canExportAnimatedWastickers,
     addFiles,
+    addExtractedStickers,
     reprocessSticker,
     removeSticker,
     clearPack,

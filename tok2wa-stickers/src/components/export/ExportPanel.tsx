@@ -11,9 +11,10 @@ import {
   Loader2,
   ImageIcon,
   Sparkles,
+  Film,
 } from "lucide-react";
 import { StickerItem, StickerPackMetadata, DeviceType, WHATSAPP_LIMITS } from "@/types/sticker";
-import { buildWastickersPack } from "@/lib/packagers/buildWastickers";
+import { buildWastickersPack, WastickersPackMode } from "@/lib/packagers/buildWastickers";
 import { buildZipPack } from "@/lib/packagers/buildZipPack";
 import { downloadBlob } from "@/lib/utils/downloadFile";
 
@@ -27,6 +28,11 @@ interface ExportPanelProps {
   device: DeviceType;
   isMobile: boolean;
   isHydrated: boolean;
+  staticReadyCount: number;
+  animatedReadyCount: number;
+  hasMixedTypes: boolean;
+  canExportStaticWastickers: boolean;
+  canExportAnimatedWastickers: boolean;
   onUpdateMetadata: (patch: Partial<Pick<StickerPackMetadata, "name" | "publisher">>) => void;
   onOpenGuide: () => void;
 }
@@ -41,23 +47,43 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
   device,
   isMobile,
   isHydrated,
+  staticReadyCount,
+  animatedReadyCount,
+  hasMixedTypes,
+  canExportStaticWastickers,
+  canExportAnimatedWastickers,
   onUpdateMetadata,
   onOpenGuide,
 }) => {
-  const [exportingType, setExportingType] = useState<"wastickers" | "zip" | null>(null);
+  const [exportingType, setExportingType] = useState<"wastickers-auto" | "wastickers-static" | "wastickers-animated" | "zip" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const handleExportWastickers = async () => {
-    if (!canExportWastickers || exportingType !== null) return;
-    setExportingType("wastickers");
+  const handleExportWastickers = async (mode: WastickersPackMode = "auto") => {
+    const isModeAllowed =
+      mode === "static"
+        ? canExportStaticWastickers
+        : mode === "animated"
+        ? canExportAnimatedWastickers
+        : canExportWastickers;
+
+    if (!isModeAllowed || exportingType !== null) return;
+
+    const opKey =
+      mode === "static"
+        ? "wastickers-static"
+        : mode === "animated"
+        ? "wastickers-animated"
+        : "wastickers-auto";
+
+    setExportingType(opKey);
     setErrorMessage(null);
     setSuccessMessage(null);
 
     try {
-      const result = await buildWastickersPack(stickers, metadata);
+      const result = await buildWastickersPack(stickers, metadata, mode);
       downloadBlob(result.blob, result.fileName);
-      setSuccessMessage("¡Listo! Archivo .wastickers descargado.");
+      setSuccessMessage(`¡Listo! Archivo ${result.fileName} descargado.`);
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err) {
       setErrorMessage(
@@ -88,21 +114,16 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
     }
   };
 
-  // Razón por la que no se puede exportar a .wastickers
-  const getWastickersDisabledReason = (): string | null => {
-    if (processingCount > 0) {
-      return "Espera a que terminen de procesarse los stickers.";
+  const getMissingText = (count: number, label: string) => {
+    if (processingCount > 0) return "Espera a que terminen de procesarse los stickers.";
+    if (count < WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK) {
+      return `Faltan ${WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK - count} sticker(s) ${label} para exportar (tienes ${count}).`;
     }
-    if (readyCount < WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK) {
-      return `Agrega al menos ${WHATSAPP_LIMITS.MIN_STICKERS_PER_PACK} stickers listos para crear un .wastickers (tienes ${readyCount}).`;
-    }
-    if (readyCount > WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK) {
-      return `El máximo permitido es de ${WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK} stickers.`;
+    if (count > WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK) {
+      return `Supera el máximo de ${WHATSAPP_LIMITS.MAX_STICKERS_PER_PACK} stickers permitidos.`;
     }
     return null;
   };
-
-  const wastickersDisabledReason = getWastickersDisabledReason();
 
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-5 shadow-xl backdrop-blur-sm">
@@ -191,6 +212,18 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
           )}
         </div>
 
+        {/* Resumen de composición del pack */}
+        {readyCount > 0 && (
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="rounded-lg bg-zinc-950 px-2 py-0.5 text-zinc-400 border border-zinc-800">
+              Estáticos: <strong className="text-zinc-200">{staticReadyCount}</strong>
+            </span>
+            <span className="rounded-lg bg-zinc-950 px-2 py-0.5 text-zinc-400 border border-zinc-800">
+              Animados: <strong className="text-purple-400">{animatedReadyCount}</strong>
+            </span>
+          </div>
+        )}
+
         {/* Mensajes de éxito o error */}
         {successMessage && (
           <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3 text-xs text-emerald-300 animate-in fade-in">
@@ -206,95 +239,115 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
           </div>
         )}
 
-        {/* Botones adaptativos según dispositivo */}
+        {/* Renderizado de botones según si hay mezcla estáticos vs animados */}
         <div className="flex flex-col gap-2.5">
-          {/* Si es móvil, se muestra .wastickers primero */}
-          {isMobile ? (
-            <>
-              {/* Botón Móvil Primario */}
+          {hasMixedTypes ? (
+            /* CASO A: PACK MIXTO */
+            <div className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3">
+              <p className="text-[11px] text-amber-300">
+                WhatsApp no permite mezclar estáticos y animados en un mismo <code>.wastickers</code>. Descárgalos por separado:
+              </p>
+
+              {/* Botón Animados */}
               <div>
                 <button
                   type="button"
-                  disabled={!canExportWastickers || exportingType !== null}
-                  onClick={handleExportWastickers}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold py-2.5 px-4 text-xs shadow-lg shadow-emerald-950/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  disabled={!canExportAnimatedWastickers || exportingType !== null}
+                  onClick={() => handleExportWastickers("animated")}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-3 text-xs shadow-md shadow-purple-950/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  {exportingType === "wastickers" ? (
+                  {exportingType === "wastickers-animated" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Film className="h-4 w-4" />
+                  )}
+                  <span>Exportar .wastickers Animados ({animatedReadyCount})</span>
+                </button>
+                {!canExportAnimatedWastickers && (
+                  <p className="mt-1 text-[10px] text-zinc-400">
+                    {getMissingText(animatedReadyCount, "animados")}
+                  </p>
+                )}
+              </div>
+
+              {/* Botón Estáticos */}
+              <div>
+                <button
+                  type="button"
+                  disabled={!canExportStaticWastickers || exportingType !== null}
+                  onClick={() => handleExportWastickers("static")}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold py-2.5 px-3 text-xs shadow-md shadow-emerald-950/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {exportingType === "wastickers-static" ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Smartphone className="h-4 w-4" />
                   )}
-                  <span>Exportar .wastickers (Móvil)</span>
+                  <span>Exportar .wastickers Estáticos ({staticReadyCount})</span>
                 </button>
-                {wastickersDisabledReason && (
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    {wastickersDisabledReason}
+                {!canExportStaticWastickers && (
+                  <p className="mt-1 text-[10px] text-zinc-400">
+                    {getMissingText(staticReadyCount, "estáticos")}
                   </p>
                 )}
               </div>
-
-              {/* Botón Secundario ZIP */}
+            </div>
+          ) : (
+            /* CASO B: SOLO UN TIPO O VACÍO */
+            <div>
               <button
                 type="button"
-                disabled={!canExportZip || exportingType !== null}
-                onClick={handleExportZip}
-                className="w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-zinc-200 font-medium py-2.5 px-4 text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                disabled={!canExportWastickers || exportingType !== null}
+                onClick={() => handleExportWastickers(animatedReadyCount > 0 ? "animated" : "static")}
+                className={`w-full flex items-center justify-center gap-2 rounded-xl font-bold py-2.5 px-4 text-xs shadow-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                  animatedReadyCount > 0
+                    ? "bg-purple-600 hover:bg-purple-500 text-white shadow-purple-950/50"
+                    : "bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-emerald-950/50"
+                }`}
               >
-                {exportingType === "zip" ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />
+                {exportingType === "wastickers-auto" || exportingType === "wastickers-animated" || exportingType === "wastickers-static" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <FolderArchive className="h-4 w-4 text-zinc-400" />
+                  <Smartphone className="h-4 w-4" />
                 )}
-                <span>Descargar .zip (PC / Web)</span>
+                <span>
+                  Exportar .wastickers {animatedReadyCount > 0 ? "Animados" : "(Móvil)"}
+                </span>
               </button>
-            </>
-          ) : (
-            /* Si es Desktop, se muestra ZIP primero */
-            <>
-              {/* Botón Primario ZIP */}
-              <div>
-                <div className="flex items-center gap-1.5 mb-1 text-[11px] font-medium text-emerald-400">
-                  <Sparkles className="h-3 w-3" />
-                  <span>Recomendado para tu PC</span>
-                </div>
-                <button
-                  type="button"
-                  disabled={!canExportZip || exportingType !== null}
-                  onClick={handleExportZip}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold py-2.5 px-4 text-xs shadow-lg shadow-emerald-950/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {exportingType === "zip" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FolderArchive className="h-4 w-4" />
-                  )}
-                  <span>Descargar .zip (WhatsApp Web / PC)</span>
-                </button>
-              </div>
-
-              {/* Botón Secundario .wastickers */}
-              <div>
-                <button
-                  type="button"
-                  disabled={!canExportWastickers || exportingType !== null}
-                  onClick={handleExportWastickers}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-zinc-200 font-medium py-2.5 px-4 text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {exportingType === "wastickers" ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />
-                  ) : (
-                    <Smartphone className="h-4 w-4 text-zinc-400" />
-                  )}
-                  <span>Exportar .wastickers (Para celular)</span>
-                </button>
-                {wastickersDisabledReason && (
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    {wastickersDisabledReason}
-                  </p>
-                )}
-              </div>
-            </>
+              {!canExportWastickers && (
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {getMissingText(readyCount, "")}
+                </p>
+              )}
+            </div>
           )}
+
+          {/* Botón ZIP universal (funciona para estáticos, animados o mixtos) */}
+          <div>
+            {!isMobile && (
+              <div className="flex items-center gap-1.5 mb-1 text-[11px] font-medium text-emerald-400">
+                <Sparkles className="h-3 w-3" />
+                <span>Recomendado para PC (soporta mixtos)</span>
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={!canExportZip || exportingType !== null}
+              onClick={handleExportZip}
+              className={`w-full flex items-center justify-center gap-2 rounded-xl border py-2.5 px-4 text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                !isMobile
+                  ? "border-emerald-500/40 bg-zinc-900 text-emerald-400 hover:bg-zinc-800"
+                  : "border-zinc-800 bg-zinc-950 text-zinc-200 hover:bg-zinc-800"
+              }`}
+            >
+              {exportingType === "zip" ? (
+                <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />
+              ) : (
+                <FolderArchive className="h-4 w-4" />
+              )}
+              <span>Descargar .zip (WhatsApp Web / PC)</span>
+            </button>
+          </div>
         </div>
       </div>
 

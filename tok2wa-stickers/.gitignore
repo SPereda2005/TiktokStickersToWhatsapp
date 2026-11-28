@@ -14,3 +14,6 @@ Thumbs.db
 *.wastickers
 .vscode/*
 !.vscode/extensions.json
+
+# Sesiones locales y temporales del extractor TikTok
+data/

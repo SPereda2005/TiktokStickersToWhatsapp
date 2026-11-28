@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { AlertCircle, AlertTriangle, X, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  X,
+  Sparkles,
+  Link2,
+  Upload,
+} from "lucide-react";
 import { WHATSAPP_LIMITS, StickerItem } from "@/types/sticker";
 import { useStickerPack } from "@/hooks/useStickerPack";
 import { useBackgroundRemoval } from "@/hooks/useBackgroundRemoval";
@@ -9,6 +16,7 @@ import { useDeviceDetect } from "@/hooks/useDeviceDetect";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { DropzoneUploader } from "@/components/uploader/DropzoneUploader";
+import { TikTokCommentImporter } from "@/components/uploader/TikTokCommentImporter";
 import { ClipboardListener } from "@/components/uploader/ClipboardListener";
 import { PackGrid } from "@/components/editor/PackGrid";
 import { StickerEditorModal } from "@/components/editor/StickerEditorModal";
@@ -26,7 +34,13 @@ export default function Home() {
     remainingSlots,
     canExportWastickers,
     canExportZip,
+    staticReadyCount,
+    animatedReadyCount,
+    hasMixedTypes,
+    canExportStaticWastickers,
+    canExportAnimatedWastickers,
     addFiles,
+    addExtractedStickers,
     reprocessSticker,
     removeSticker,
     clearPack,
@@ -45,6 +59,7 @@ export default function Home() {
 
   const { device, isMobile, isHydrated } = useDeviceDetect();
 
+  const [inputTab, setInputTab] = useState<"tiktok" | "upload">("tiktok");
   const [editingStickerId, setEditingStickerId] = useState<string | null>(null);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [traySourceId, setTraySourceId] = useState<string | null>(null);
@@ -104,13 +119,13 @@ export default function Home() {
         <div className="mb-6 sm:mb-8 text-center sm:text-left">
           <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400 mb-2">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Convertidor local de stickers y capturas</span>
+            <span>Extractor y creador de stickers para WhatsApp</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-            Crea paquetes de stickers para WhatsApp
+            Stickers de TikTok directo a WhatsApp
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-zinc-400 max-w-2xl">
-            Convierte fotos, capturas y clips cortos en stickers WebP a 512×512 px optimizados para móvil y WhatsApp Web. Todo el procesamiento se hace 100% en tu navegador.
+            Extrae stickers (estáticos y animados) desde comentarios de TikTok o sube tus fotos y videos. Conviértelos a WebP 512×512 px listos para WhatsApp (.wastickers y .zip).
           </p>
         </div>
 
@@ -151,13 +166,53 @@ export default function Home() {
 
         {/* Layout responsivo de 2 columnas */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Columna izquierda: Uploader y PackGrid */}
+          {/* Columna izquierda: Tabs + Uploader + PackGrid */}
           <div className="lg:col-span-8 space-y-6">
-            <DropzoneUploader
-              onFilesAdded={(files) => void addFiles(files)}
-              remainingSlots={remainingSlots}
-            />
+            {/* Selector de pestañas */}
+            <div className="flex p-1 rounded-xl bg-zinc-900 border border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setInputTab("tiktok")}
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all ${
+                  inputTab === "tiktok"
+                    ? "bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-950/40"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Link2 className="h-4 w-4" />
+                <span>Desde comentarios de TikTok</span>
+              </button>
 
+              <button
+                type="button"
+                onClick={() => setInputTab("upload")}
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all ${
+                  inputTab === "upload"
+                    ? "bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-950/40"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Upload className="h-4 w-4" />
+                <span>Subir archivos / Pegar</span>
+              </button>
+            </div>
+
+            {/* Contenido de la pestaña activa */}
+            {inputTab === "tiktok" ? (
+              <TikTokCommentImporter
+                remainingSlots={remainingSlots}
+                onImportSelected={addExtractedStickers}
+                disabled={remainingSlots <= 0}
+              />
+            ) : (
+              <DropzoneUploader
+                onFilesAdded={(files) => void addFiles(files)}
+                remainingSlots={remainingSlots}
+                disabled={remainingSlots <= 0}
+              />
+            )}
+
+            {/* Grilla del paquete */}
             <PackGrid
               stickers={stickers}
               readyCount={readyCount}
@@ -186,6 +241,11 @@ export default function Home() {
               device={device}
               isMobile={isMobile}
               isHydrated={isHydrated}
+              staticReadyCount={staticReadyCount}
+              animatedReadyCount={animatedReadyCount}
+              hasMixedTypes={hasMixedTypes}
+              canExportStaticWastickers={canExportStaticWastickers}
+              canExportAnimatedWastickers={canExportAnimatedWastickers}
               onUpdateMetadata={updateMetadata}
               onOpenGuide={() => setIsGuideOpen(true)}
             />

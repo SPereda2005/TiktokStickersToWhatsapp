@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Download,
   Sparkles,
+  Film,
 } from "lucide-react";
 import { StickerItem } from "@/types/sticker";
 import { formatBytes, isWithinWhatsAppLimit, sanitizeFileName } from "@/lib/utils/fileValidation";
@@ -75,6 +76,12 @@ export const StickerCard: React.FC<StickerCardProps> = ({
 
         {/* Badges superiores izquierdos */}
         <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
+          {sticker.isAnimated && (
+            <span className="flex items-center gap-1 rounded-md bg-purple-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm backdrop-blur">
+              <Film className="h-3 w-3" />
+              <span>Animado</span>
+            </span>
+          )}
           {isTrayIconSource && (
             <span className="flex items-center gap-1 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-zinc-950 shadow-sm backdrop-blur">
               <Star className="h-3 w-3 fill-current" />
@@ -145,11 +152,15 @@ export const StickerCard: React.FC<StickerCardProps> = ({
         <div className="grid grid-cols-4 gap-1 pt-1 border-t border-zinc-800/60">
           <button
             type="button"
-            title="Quitar fondo con IA"
+            title={
+              sticker.isAnimated
+                ? "No disponible en stickers animados (perdería el movimiento)"
+                : "Quitar fondo con IA"
+            }
             aria-label="Quitar fondo con IA"
-            disabled={disableBgRemoval || !isReady || isProcessing}
+            disabled={disableBgRemoval || !isReady || isProcessing || sticker.isAnimated}
             onClick={() => onRemoveBackground(sticker.id)}
-            className="flex h-8 items-center justify-center rounded-lg bg-zinc-800/70 text-zinc-300 transition-colors hover:bg-emerald-500 hover:text-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex h-8 items-center justify-center rounded-lg bg-zinc-800/70 text-zinc-300 transition-colors hover:bg-emerald-500 hover:text-zinc-950 disabled:opacity-30 disabled:cursor-not-allowed"
           >
             <Wand2 className="h-3.5 w-3.5" />
           </button>

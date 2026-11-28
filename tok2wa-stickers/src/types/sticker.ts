@@ -44,3 +44,34 @@ export interface ProcessingOptions {
   paddingPercent?: number; // Margen transparente interior (ej. 4%)
   initialQuality?: number; // 0.0 - 1.0 para compresión WebP
 }
+
+export type StickerSourceOrigin = "upload" | "tiktok-comment" | "tiktok-dm";
+
+export interface ExtractedTikTokSticker {
+  id: string;
+  sourceUrl: string;
+  previewDataUrl: string; // data:image/...;base64,... para evitar bloqueos CORS/403 del CDN en el navegador
+  mimeType: string;
+  isAnimated: boolean;
+  width?: number;
+  height?: number;
+  authorHandle?: string;
+  commentText?: string;
+  origin: "comment-api" | "comment-dom" | "network-media";
+}
+
+export interface TikTokExtractDiagnostics {
+  commentsScanned: number;
+  placeholderStickersDetected: number; // Comentarios con "[Sticker]" cuyo asset no vino expuesto en JSON
+  usedSavedSession: boolean;
+  captchaOrLoginWallDetected: boolean;
+  warnings: string[];
+}
+
+export interface TikTokExtractResponse {
+  ok: boolean;
+  videoUrl: string;
+  stickers: ExtractedTikTokSticker[];
+  diagnostics: TikTokExtractDiagnostics;
+  error?: string;
+}
