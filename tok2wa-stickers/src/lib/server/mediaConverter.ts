@@ -23,20 +23,35 @@ export async function detectIfAnimated(
   buffer: Buffer,
   mimeType?: string
 ): Promise<boolean> {
-  if (mimeType?.startsWith("video/")) {
+  const normMime = mimeType?.toLowerCase() || "";
+
+  // 1. Formatos estrictamente estáticos
+  if (
+    normMime === "image/jpeg" ||
+    normMime === "image/jpg" ||
+    normMime === "image/png" ||
+    normMime === "image/heic" ||
+    normMime === "image/heif"
+  ) {
+    return false;
+  }
+
+  // 2. Videos obvios
+  if (normMime.startsWith("video/")) {
     return true;
   }
 
+  // 3. Inspección mediante Sharp (WebP animado, GIF animado, etc.)
   try {
     const meta = await sharp(buffer, { animated: true }).metadata();
     if ((meta.pages ?? 1) > 1) {
       return true;
     }
   } catch {
-    // Si sharp falla (por ejemplo con formatos de video no decodificables directamente por libvips)
+    // Si sharp falla (por ejemplo con formatos de video o firmas no soportadas por libvips)
   }
 
-  // Firmas binarias básicas
+  // 4. Firmas binarias básicas y defensivas
   if (buffer.length >= 12) {
     // WebP animado contiene chunk ANIM
     const header = buffer.subarray(0, 64).toString("latin1");
@@ -52,12 +67,24 @@ export async function detectIfAnimated(
         return true;
       }
     }
-    // MP4/WebM contenedor
-    if (
-      header.includes("ftyp") ||
-      buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
-    ) {
+    // WebM contenedor (EBML header)
+    if (buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
       return true;
+    }
+    // MP4/MOV contenedor: inspeccionar brand 'ftyp'
+    // Los contenedores HEIC/HEIF usan 'ftyp' pero con major_brand tipo heic, heix, hevc, mif1, msf1
+    const ftypIdx = buffer.indexOf(Buffer.from("ftyp"));
+    if (ftypIdx !== -1 && ftypIdx <= 16 && buffer.length >= ftypIdx + 8) {
+      const brand = buffer.subarray(ftypIdx + 4, ftypIdx + 8).toString("latin1");
+      const videoBrands = ["mp41", "mp42", "isom", "iso2", "M4V ", "qt  ", "avc1"];
+      const heicBrands = ["heic", "heix", "hevc", "mif1", "msf1", "heim", "heis"];
+
+      if (heicBrands.includes(brand)) {
+        return false;
+      }
+      if (videoBrands.includes(brand)) {
+        return true;
+      }
     }
   }
 

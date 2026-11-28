@@ -169,7 +169,7 @@ export const TikTokCommentImporter: React.FC<TikTokCommentImporterProps> = ({
       {/* Formulario */}
       <form onSubmit={handleExtract} className="space-y-3">
         <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
+          <div className="flex-1 flex items-center rounded-xl border border-zinc-800 bg-zinc-950 px-3 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500 transition-colors">
             <input
               type="url"
               required
@@ -177,13 +177,13 @@ export const TikTokCommentImporter: React.FC<TikTokCommentImporterProps> = ({
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://www.tiktok.com/@usuario/video/..."
               disabled={disabled || isLoading || isImporting}
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 transition-colors disabled:opacity-50"
+              className="min-w-0 flex-1 bg-transparent py-2.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none disabled:opacity-50"
             />
             {url && (
               <button
                 type="button"
                 onClick={() => setUrl("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 text-xs"
+                className="shrink-0 ml-2 rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
               >
                 Limpiar
               </button>

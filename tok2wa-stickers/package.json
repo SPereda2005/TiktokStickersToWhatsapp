@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "tiktok:login": "node scripts/tiktok-login.mjs"
+    "tiktok:login": "node scripts/tiktok-login.mjs",
+    "tiktok:debug": "node scripts/debug-extract.mjs"
   },
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",
